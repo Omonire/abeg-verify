@@ -8,6 +8,10 @@
       "destination": "/"
     },
     {
+      "source": "/result",
+      "destination": "/"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api"
     }
