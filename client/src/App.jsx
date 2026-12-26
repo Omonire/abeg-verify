@@ -104,9 +104,44 @@ export default function App() {
     }
   }
 
-  function onCheckPhoto() {
-    if (!preview) return;
-    runCheck({ image: preview });
+  async function onCheckPhoto() {
+    if (!preview || !selectedFile) return;
+    setStatus("loading");
+    setError(null);
+
+    try {
+      const configResponse = await fetch("/api/vision/provider");
+      if (!configResponse.ok) throw new Error("Could not check AI provider configuration.");
+      const config = await configResponse.json();
+
+      if (config.provider === "grok") {
+        await runCheck({ image: preview });
+        return;
+      }
+
+      if (!window.puter?.ai?.chat) {
+        throw new Error("Puter.js could not load. Refresh the page and try again.");
+      }
+
+      const response = await window.puter.ai.chat(
+        VISION_PROMPT,
+        selectedFile,
+        { model: "gpt-4o-mini" },
+      );
+      const label = parseVisionResponse(response);
+      const verifyResponse = await fetch("/api/verify", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ label }),
+      });
+      const payload = await verifyResponse.json();
+      if (!verifyResponse.ok) throw new Error(payload.error || "The check failed.");
+      setResult({ ...payload, used_vision: true, vision_provider: "puter" });
+      setStatus("done");
+    } catch (problem) {
+      setError(problem.message || "Photo reading failed. Try again or use Type it.");
+      setStatus("idle");
+    }
   }
 
   function onCheckManual(event) {
@@ -129,6 +164,7 @@ export default function App() {
 
   function reset() {
     setPreview(null);
+    setSelectedFile(null);
     setManual("");
     setResult(null);
     setError(null);
