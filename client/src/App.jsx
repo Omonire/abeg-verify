@@ -1,257 +1,59 @@
 import { useRef, useState } from "react";
 
-const VISION_PROMPT = `You read medicine pack labels for a Nigerian drug verification app.
-Extract product_name, nafdac_number, manufacturer, strength, pack_size, and expiry_date.
-Copy text exactly. Do not guess. Use null for unclear fields.
-Return only one JSON object with those exact keys and no markdown.`;
-
-function parseVisionResponse(response) {
-  const content = response?.message?.content ?? response?.content ?? response;
-  const text = typeof content === "string"
-    ? content
-    : Array.isArray(content)
-      ? content.map((part) => part?.text || "").join("")
-      : "";
-  const cleaned = text.replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
-  try {
-    return JSON.parse(cleaned);
-  } catch {
-    const start = cleaned.indexOf("{");
-    const end = cleaned.lastIndexOf("}");
-    if (start >= 0 && end > start) return JSON.parse(cleaned.slice(start, end + 1));
-    throw new Error("Puter could not read the medicine label. Try a clearer photo.");
-  }
-}
-
-const VERDICT = {
-  registered: {
-    label: "Registered",
-    tone: "ok",
-    note: "The details match a NAFDAC record and the pack is not expired.",
-  },
-  not_found: {
-    label: "Not found",
-    tone: "warn",
-    note: "No record matched. Ask the seller where the pack came from.",
-  },
-  suspicious: {
-    label: "Suspicious",
-    tone: "bad",
-    note: "A record exists, but something did not match. Do not take it yet.",
-  },
+const PROMPT = `Read this medicine pack. Return JSON only with product_name, nafdac_number, manufacturer, strength, pack_size, expiry_date. Copy text exactly; use null when unclear. Never guess.`;
+const verdicts = {
+  registered:["Registry match found","ok","The submitted details match a NAFDAC Greenbook record. This does not authenticate the physical pack."],
+  not_found:["No matching record","warn","No matching record was returned. Check the spelling or registration number and try again."],
+  suspicious:["Details need attention","bad","Some submitted details differ from the registry. Ask a pharmacist or contact NAFDAC."],
 };
-
-async function shrinkImage(file) {
-  const bitmap = await createImageBitmap(file);
-  const max = 1280;
-  const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  if (bitmap.close) bitmap.close();
-  return canvas.toDataURL("image/jpeg", 0.82);
+async function post(path, body) {
+  let response;
+  try { response=await fetch(path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)}); }
+  catch { throw new Error("Could not reach Abeg Verify. Check your internet connection and try again."); }
+  let data;
+  try { data=await response.json(); } catch { throw new Error("The server returned an unreadable response. Refresh the page and try again."); }
+  if(!response.ok) throw new Error(data.error || `Request failed (HTTP ${response.status}). Please try again.`);
+  return data;
 }
-
-export default function App() {
-  const inputRef = useRef(null);
-  const [mode, setMode] = useState("photo");
-  const [preview, setPreview] = useState(null);
-  const [selectedFile, setSelectedFile] = useState(null);
-  const [manual, setManual] = useState("");
-  const [status, setStatus] = useState("idle");
-  const [result, setResult] = useState(null);
-  const [error, setError] = useState(null);
-
-  async function onPick(event) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    setError(null);
-    setResult(null);
-    setStatus("idle");
-    setSelectedFile(file);
-
-    try {
-      const image = await shrinkImage(file);
-      setPreview(image);
-    } catch {
-      setError("Could not open that image. Try a JPEG or PNG photo.");
-    }
-  }
-
-  async function runCheck(body) {
-    setStatus("loading");
-    setError(null);
-
-    try {
-      const response = await fetch("/api/verify", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-
-      const payload = await response.json();
-      if (!response.ok) {
-        throw new Error(payload.error || "The check failed. Try again.");
-      }
-
-      setResult(payload);
-      setStatus("done");
-    } catch (problem) {
-      setError(problem.message);
-      setStatus("idle");
-    }
-  }
-
-  async function onCheckPhoto() {
-    if (!preview || !selectedFile) return;
-    setStatus("loading");
-    setError(null);
-
-    try {
-      const configResponse = await fetch("/api/vision/provider");
-      if (!configResponse.ok) throw new Error("Could not check AI provider configuration.");
-      const config = await configResponse.json();
-
-      if (config.provider === "grok") {
-        await runCheck({ image: preview });
-        return;
-      }
-
-      if (!window.puter?.ai?.chat) {
-        throw new Error("Puter.js could not load. Refresh the page and try again.");
-      }
-
-      const response = await window.puter.ai.chat(
-        VISION_PROMPT,
-        selectedFile,
-        { model: "gpt-4o-mini" },
-      );
-      const label = parseVisionResponse(response);
-      const verifyResponse = await fetch("/api/verify", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ label }),
-      });
-      const payload = await verifyResponse.json();
-      if (!verifyResponse.ok) throw new Error(payload.error || "The check failed.");
-      setResult({ ...payload, used_vision: true, vision_provider: "puter" });
-      setStatus("done");
-    } catch (problem) {
-      setError(problem.message || "Photo reading failed. Try again or use Type it.");
-      setStatus("idle");
-    }
-  }
-
-  function onCheckManual(event) {
-    event.preventDefault();
-    const text = manual.trim();
-
-    if (!text) {
-      setError("Type a NAFDAC number or a product name.");
-      return;
-    }
-
-    setResult(null);
-    runCheck({ query: text });
-  }
-
-  function switchMode(next) {
-    setMode(next);
-    setError(null);
-  }
-
-  function reset() {
-    setPreview(null);
-    setSelectedFile(null);
-    setManual("");
-    setResult(null);
-    setError(null);
-    setStatus("idle");
-    if (inputRef.current) inputRef.current.value = "";
-  }
-
-  const meta = result ? VERDICT[result.verdict] || VERDICT.suspicious : null;
-  const busy = status === "loading";
-
-  return (
-    <div className="site-shell">
-  <header className="topbar">
-    <a className="brand" href="#"><span className="brand-mark">AV</span><span className="brand-name">abeg<span>verify</span></span></a>
-    <nav className="nav-links"><a href="#how-it-works">How it works</a><a href="#why-abeg">Why Abeg Verify</a><a href="#checker">Medicine check</a></nav>
-    <a className="nav-cta" href="#checker">Start a check ↗</a>
-  </header>
-  <main>
-    <section className="hero">
-      <div className="hero-copy">
-        <div className="eyebrow"><i /> MADE FOR MORE INFORMED MEDICINE CHECKS</div>
-        <h1>Before you take it,<br/><span>check it.</span></h1>
-        <p className="hero-description">A clearer way to cross-check medicine details against Nigeria’s NAFDAC Greenbook. Scan a pack or search by name — then see what the registry says.</p>
-        <div className="hero-actions"><a className="button-primary" href="#checker">Check a medicine ↗</a><a className="button-secondary" href="#how-it-works">See how it works ↓</a></div>
-        <div className="hero-footnote">✳ Registry information, made easier to understand.</div>
-      </div>
-      <div className="hero-visual">
-        <div className="scan-card">
-          <div className="scan-topline"><span>ABEG VERIFY / SCAN</span><span>● LIVE PREVIEW</span></div>
-          <div className="scan-product"><div className="pack-illustration"><div className="pack-band"/><b>✳</b><div className="pack-lines"><i/><i/><i/></div><small>MEDICINE PACK</small></div><div className="scan-beam"/></div>
-          <div className="scan-result"><span className="result-icon">✓</span><span><small>REGISTRY LOOKUP</small><strong>Details ready to review</strong></span><b>↗</b></div>
-          <div className="scan-meta"><span>NAFDAC GREENBOOK</span><span>REFERENCE CHECK</span></div>
-        </div>
-        <div className="float-chip chip-top">● AI-assisted label reading</div><div className="float-chip chip-bottom">↗ Search by product name too</div>
-      </div>
-      <div className="hero-bottom"><span>01 / A MORE INFORMED FIRST STEP</span><span>SCROLL TO EXPLORE ↓</span></div>
-    </section>
-    <section className="trust-strip"><span>BUILT AROUND PUBLIC REGISTRY INFORMATION</span><strong>◉ NAFDAC GREENBOOK</strong><span>Independent lookup · Clear explanations · No guesswork</span></section>
-    <section className="section-block" id="why-abeg">
-      <div className="section-kicker">01 — WHY ABEG VERIFY</div>
-      <div className="section-heading-row"><h2>Clarity should be<br/>part of every check.</h2><p>Medicine packaging can be confusing. Abeg Verify helps you read the details and compare them with the public registry — without pretending a database can prove what is inside a pack.</p></div>
-      <div className="feature-grid">
-        <article className="feature-card"><span>01</span><div className="feature-icon">⌕</div><h3>Read the label</h3><p>Use a photo to extract visible product details, or enter a name or NAFDAC number yourself.</p><small>PHOTO OR MANUAL ENTRY ↗</small></article>
-        <article className="feature-card"><span>02</span><div className="feature-icon">◎</div><h3>Check the registry</h3><p>Compare the details you provide with matching information in the NAFDAC Greenbook.</p><small>PUBLIC REGISTRY LOOKUP ↗</small></article>
-        <article className="feature-card"><span>03</span><div className="feature-icon">⌁</div><h3>Understand the result</h3><p>See what matched, what did not, and which details may need another look.</p><small>CLEARER CONTEXT ↗</small></article>
-      </div>
-    </section>
-    <section className="how-section" id="how-it-works">
-      <div className="section-kicker">02 — HOW IT WORKS</div><div className="how-layout">
-        <div><h2>Three steps.<br/><span>More context.</span></h2><p>No complicated process. Start with the information printed on the medicine pack.</p><a className="text-link" href="#checker">Try the checker ↗</a></div>
-        <div className="steps-list">
-          <article className="step"><span>01</span><div><h3>Choose how to check</h3><p>Take a clear photo of the pack or type its product name or registration number.</p></div></article>
-          <article className="step"><span>02</span><div><h3>Review the extracted details</h3><p>AI-assisted reading can help identify printed details. Always review them for accuracy.</p></div></article>
-          <article className="step"><span>03</span><div><h3>Compare with the registry</h3><p>View available registry matches and the reasons behind the result.</p></div></article>
-        </div>
-      </div>
-    </section>
-    <section className="checker-section" id="checker">
-      <div className="checker-intro"><div className="section-kicker">03 — THE MEDICINE CHECKER</div><h2>Let’s look it up.</h2><p>Enter a medicine detail or upload a clear photo of its packaging to begin.</p></div>
-      <div className="layout">
-        <section className="card"><h2>Check a medicine</h2>
-          <div className="modes" role="tablist" aria-label="How to enter the medicine">
-            <button type="button" role="tab" aria-selected={mode === "photo"} className={"mode " + (mode === "photo" ? "active" : "")} onClick={() => switchMode("photo")} disabled={busy}>Photo</button>
-            <button type="button" role="tab" aria-selected={mode === "manual"} className={"mode " + (mode === "manual" ? "active" : "")} onClick={() => switchMode("manual")} disabled={busy}>Type it</button>
-          </div>
-          {mode === "photo" ? <>
-            <p className="lede">Take a clear photo of the pack. Keep the product name, NAFDAC number and expiry date sharp. If the photo cannot be read, switch to <strong>Type it</strong>.</p>
-            <button type="button" className={"dropzone " + (preview ? "has-image" : "")} onClick={() => inputRef.current?.click()} disabled={busy}>{preview ? <img src={preview} alt="Medicine pack to check"/> : <span className="dropzone-empty"><span className="camera">＋</span><strong>Tap to take or choose a photo</strong><small>JPEG or PNG · your photo is sent only when you start the check</small></span>}</button>
-            <input ref={inputRef} type="file" accept="image/*" capture="environment" onChange={onPick} hidden/>
-            <div className="actions"><button type="button" className="primary" onClick={onCheckPhoto} disabled={!preview || busy}>{busy ? "Reading the label…" : "Check this medicine ↗"}</button>{preview && <button type="button" className="ghost" onClick={reset} disabled={busy}>Clear</button>}</div>
-          </> : <>
-            <p className="lede">Type the NAFDAC number from the pack, for example <strong>B4-4561</strong>. If you cannot find the number, type the product name instead.</p>
-            <form className="manual" onSubmit={onCheckManual}><label htmlFor="manual-query">NAFDAC number or product name</label><input id="manual-query" type="text" value={manual} onChange={e => setManual(e.target.value)} placeholder="e.g. B4-4561 or product name" autoComplete="off" spellCheck="false" disabled={busy}/><div className="actions"><button type="submit" className="primary" disabled={busy}>{busy ? "Checking…" : "Check this medicine ↗"}</button>{(manual || preview) && <button type="button" className="ghost" onClick={reset} disabled={busy}>Clear</button>}</div></form>
-            <p className="hint">A typed check cannot compare the pack details, so the result comes from the registry record only.</p>
-          </>}
-          {error && <p className="error">{error}</p>}
-          <p className="disclaimer">Not medical advice. Registry matches do not prove that a physical medicine pack is genuine. If you have concerns, ask a pharmacist or contact NAFDAC.</p>
-        </section>
-        <section className={"card result " + (meta ? "tone-" + meta.tone : "")}>
-          {!result && <div className="empty"><span className="result-placeholder">◎</span><h2>Your result appears here</h2><p>After the lookup, you’ll see the registry match and the details that informed it.</p><ul className="legend"><li><span className="dot ok"/> Registered match</li><li><span className="dot warn"/> No matching record</li><li><span className="dot bad"/> Details need review</li></ul></div>}
-          {busy && <div className="empty"><div className="spinner"/><h2>Checking the details…</h2><p>Reading the label, then looking up the NAFDAC Greenbook.</p></div>}
-          {result && meta && <><div className="verdict-head"><span className={"badge " + meta.tone}>{meta.label}</span>{result.candidate_count > 1 && <span className="muted">{result.candidate_count} records matched</span>}</div><p className="verdict-note">{meta.note}</p><ul className="reasons">{result.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>{result.product && <dl className="details"><div><dt>Product</dt><dd>{result.product.name || "—"}</dd></div><div><dt>NAFDAC no.</dt><dd>{result.product.nafdac_number || "—"}</dd></div><div><dt>Manufacturer</dt><dd>{result.product.manufacturer || "—"}</dd></div><div><dt>Status</dt><dd>{result.product.status || "—"}</dd></div><div><dt>Strength</dt><dd>{result.product.strength || "—"}</dd></div><div><dt>Pack size</dt><dd>{result.product.pack_size || "—"}</dd></div></dl>}{result.label && <div className="read"><h3>Read from the photo</h3><pre>{JSON.stringify(result.label, null, 2)}</pre></div>}<p className="disclaimer">Report concerns to NAFDAC. A registry match alone cannot authenticate a physical pack.</p></>}
-        </section>
-      </div>
-    </section>
-  </main>
-  <footer className="site-footer"><a className="brand" href="#"><span className="brand-mark">AV</span><span className="brand-name">abeg<span>verify</span></span></a><span>Built for clearer medicine information in Nigeria.</span><a href="#checker">Start a check ↑</a><small>Registry data: NAFDAC Greenbook · Not a substitute for professional advice.</small></footer>
-</div>
-  );
+async function imageData(file) {
+  if(!file.type.startsWith("image/")) throw new Error("That file is not an image. Choose a JPEG, PNG or WebP photo.");
+  const bmp=await createImageBitmap(file), scale=Math.min(1,1600/Math.max(bmp.width,bmp.height));
+  const canvas=document.createElement("canvas"); canvas.width=Math.round(bmp.width*scale); canvas.height=Math.round(bmp.height*scale);
+  canvas.getContext("2d").drawImage(bmp,0,0,canvas.width,canvas.height); bmp.close?.();
+  return canvas.toDataURL("image/jpeg",.86);
 }
+function parseVision(response) {
+  const c=response?.message?.content??response?.content??response;
+  const s=(typeof c==="string"?c:Array.isArray(c)?c.map(x=>x?.text||"").join(""):"").replace(/^```(?:json)?/i,"").replace(/```$/,"").trim();
+  try{return JSON.parse(s);}catch{const a=s.indexOf("{"),b=s.lastIndexOf("}");if(a>=0&&b>a){try{return JSON.parse(s.slice(a,b+1));}catch{}}}
+  throw new Error("The photo reader could not understand the label. Retake the photo with the product name and NAFDAC number in focus, or enter the details manually.");
+}
+function Brand(){return <a className="brand" href="/"><span className="brand-mark">AV</span><span className="brand-name">abeg<span>verify</span></span></a>}
+function Header({check=false}){return <header className="topbar"><Brand/>{check?<a className="nav-cta" href="/">← Back to home</a>:<><nav className="nav-links"><a href="#why">Why Abeg Verify</a><a href="#how">How it works</a></nav><a className="nav-cta" href="/check">Start a check ↗</a></>}</header>}
+function Landing(){return <div className="site-shell"><Header/><main>
+<section className="hero"><div className="hero-copy"><div className="eyebrow"><i/> MEDICINE INFORMATION, MADE CLEARER</div><h1>Before you take it,<br/><span>check it.</span></h1><p className="hero-description">Cross-check details printed on a medicine pack against Nigeria’s NAFDAC Greenbook. Start with a photo or enter the product details yourself.</p><div className="hero-actions"><a className="button-primary" href="/check">Check a medicine ↗</a><a className="button-secondary" href="#how">See how it works ↓</a></div><div className="hero-footnote">A registry lookup tool — not a guarantee that a physical pack is genuine.</div></div><div className="hero-visual"><div className="scan-card"><div className="scan-topline"><span>ABEG VERIFY / CHECK</span><span>● READY</span></div><div className="scan-product"><div className="pack-illustration"><div className="pack-band"/><b>✳</b><div className="pack-lines"><i/><i/><i/></div><small>MEDICINE PACK</small></div><div className="scan-beam"/></div><div className="scan-result"><span className="result-icon">✓</span><span><small>NAFDAC GREENBOOK</small><strong>Check the details, not just the pack</strong></span><b>↗</b></div><div className="scan-meta"><span>PHOTO OR TEXT</span><span>REGISTRY LOOKUP</span></div></div><div className="float-chip chip-top">● Guided photo check</div><div className="float-chip chip-bottom">↗ Clear explanations</div></div><div className="hero-bottom"><span>01 / CHECK BEFORE YOU TRUST</span><span>SCROLL TO EXPLORE ↓</span></div></section>
+<section className="trust-strip"><span>BUILT AROUND PUBLIC REGISTRY INFORMATION</span><strong>◉ NAFDAC GREENBOOK</strong><span>Clearer context · Simple lookup · No guesswork</span></section>
+<section className="section-block" id="why"><div className="section-kicker">01 — WHY ABEG VERIFY</div><div className="section-heading-row"><h2>Clarity should be<br/>part of every check.</h2><p>Abeg Verify helps you read visible medicine-pack details and compare them with the public registry — while making the limits of each result clear.</p></div><div className="feature-grid"><article className="feature-card"><span>01</span><div className="feature-icon">⌕</div><h3>Read the label</h3><p>Use a clear photo or enter the product name or NAFDAC number yourself.</p><small>PHOTO OR MANUAL ENTRY ↗</small></article><article className="feature-card"><span>02</span><div className="feature-icon">◎</div><h3>Compare the record</h3><p>Compare the details you supplied with the NAFDAC Greenbook.</p><small>PUBLIC REGISTRY LOOKUP ↗</small></article><article className="feature-card"><span>03</span><div className="feature-icon">⌁</div><h3>Understand the result</h3><p>See what matched, what did not, and what may need another look.</p><small>EXPLAINED RESULTS ↗</small></article></div></section>
+<section className="how-section" id="how"><div className="section-kicker">02 — HOW IT WORKS</div><div className="how-layout"><div><h2>A guided check.<br/><span>Step by step.</span></h2><p>The checker has its own page, so you can focus on the medicine details without distractions.</p><a className="text-link" href="/check">Open the checker ↗</a></div><div className="steps-list"><article className="step"><span>01</span><div><h3>Upload a clear photo</h3><p>Capture the product name and NAFDAC number, or type the details.</p></div></article><article className="step"><span>02</span><div><h3>Review what was read</h3><p>Correct anything the photo reader misread before continuing.</p></div></article><article className="step"><span>03</span><div><h3>Compare with the registry</h3><p>Review the matching record, differences and limitations.</p></div></article></div></div></section>
+<section className="landing-cta"><div><div className="section-kicker">03 — READY WHEN YOU ARE</div><h2>Start with the details<br/>on the pack.</h2><p>Use a photo or type a NAFDAC number to begin.</p></div><a className="button-primary" href="/check">Open medicine checker ↗</a></section></main><footer className="site-footer"><Brand/><span>Clearer medicine information in Nigeria.</span><a href="/check">Start a check ↑</a><small>NAFDAC Greenbook lookup · Not medical advice.</small></footer></div>}
+function CheckPage(){
+ const ref=useRef(null); const [mode,setMode]=useState("photo"),[file,setFile]=useState(null),[preview,setPreview]=useState(""),[query,setQuery]=useState(""),[label,setLabel]=useState(null),[result,setResult]=useState(null),[error,setError]=useState(""),[stage,setStage]=useState("upload"),[busy,setBusy]=useState(false);
+ const fields=[["Product name","product_name"],["NAFDAC number","nafdac_number"],["Manufacturer","manufacturer"],["Strength","strength"],["Pack size","pack_size"],["Expiry date","expiry_date"]];
+ function reset(){setFile(null);setPreview("");setQuery("");setLabel(null);setResult(null);setError("");setStage("upload");if(ref.current)ref.current.value=""}
+ async function pick(e){const f=e.target.files?.[0];if(!f)return;setError("");try{setPreview(await imageData(f));setFile(f);setStage("upload");setLabel(null);setResult(null)}catch(err){setError(err.message)}}
+ async function read(){if(!preview||busy)return;setBusy(true);setError("");try{const cr=await fetch("/api/vision/provider");if(!cr.ok)throw new Error("Could not check the photo-reading service. Refresh and try again.");const cfg=await cr.json();let raw;if(cfg.provider==="grok"||cfg.provider==="claude"){raw=(await post("/api/extract",{image:preview})).label}else{if(!window.puter?.ai?.chat)throw new Error("The photo-reading service did not load. Check your connection, refresh, or use manual search.");raw=parseVision(await window.puter.ai.chat(PROMPT,file,{model:"gpt-4o-mini"}))}const clean=Object.fromEntries(Object.entries(raw||{}).map(([k,v])=>[k,v==null?"":String(v)]));if(!clean.nafdac_number?.trim()&&!clean.product_name?.trim())throw new Error("Could not read a NAFDAC number or product name. Retake the photo with the front label in focus, or switch to manual search and enter the details.");setLabel(clean);setStage("review")}catch(e){setError(e.message||"The photo could not be read. Retake it or enter the details manually.")}finally{setBusy(false)}}
+ async function checkLabel(){if(!label||busy)return;if(!label.nafdac_number?.trim()&&!label.product_name?.trim()){setError("A NAFDAC number or product name is required. Add at least one before continuing.");return}setBusy(true);setError("");try{setResult(await post("/api/verify",{label}));setStage("result")}catch(e){setError(e.message)}finally{setBusy(false)}}
+ async function manual(e){e.preventDefault();if(!query.trim()){setError("Enter a NAFDAC registration number or medicine name. For example, type the number printed beside “NAFDAC Reg. No.” on the pack.");return}setBusy(true);setError("");try{setResult(await post("/api/verify",{query:query.trim()}));setStage("result")}catch(e){setError(e.message)}finally{setBusy(false)}}
+ const verdict=result?verdicts[result.verdict]||verdicts.suspicious:null;
+ return <div className="site-shell check-shell"><Header check/><main className="check-main"><div className="check-heading"><div className="section-kicker">ABEG VERIFY / MEDICINE CHECK</div><h1>Let’s check the<br/><span>details.</span></h1><p>Upload a clear photo, review what we read, then compare it with the NAFDAC Greenbook.</p></div>
+ <div className="progress-track">{["Upload","Review","Result"].map((v,i)=><div key={v} className={"progress-step "+(["upload","review","result"].indexOf(stage)>=i?"current":"")}><span>0{i+1}</span>{v}</div>)}</div>
+ <div className="check-workspace"><section className="card check-card"><div className="card-heading"><div><span className="section-kicker">STEP 0{stage==="upload"?1:stage==="review"?2:3}</span><h2>{stage==="upload"?"Add medicine details":stage==="review"?"Review the label":"Lookup complete"}</h2></div><span className="step-tag">{stage.toUpperCase()}</span></div>
+ {stage==="upload"&&<><div className="mode-switch"><button className={mode==="photo"?"selected":""} onClick={()=>{setMode("photo");setError("")}}>▧ &nbsp;Upload photo</button><button className={mode==="manual"?"selected":""} onClick={()=>{setMode("manual");setError("")}}>⌕ &nbsp;Enter details</button></div>{mode==="photo"?<><p className="lede">Photograph the front of the pack. Keep the medicine name and NAFDAC number visible, well-lit and in focus.</p><button className={"upload-zone "+(preview?"has-preview":"")} onClick={()=>ref.current?.click()} disabled={busy}>{preview?<><img src={preview} alt="Selected medicine pack"/><span className="change-photo">Choose a different photo</span></>:<span className="upload-empty"><span className="upload-symbol">＋</span><strong>Choose a photo or take one now</strong><small>JPEG, PNG or WebP · Clear, well-lit photos work best</small></span>}</button><input ref={ref} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={pick} hidden/><div className="photo-tips"><span>✓ Front label visible</span><span>✓ No glare or blur</span><span>✓ NAFDAC number included</span></div><button className="primary wide" onClick={read} disabled={!preview||busy}>{busy?"Reading the label…":"Read medicine details →"}</button></>:<form className="manual-form" onSubmit={manual}><p className="lede">Enter the NAFDAC registration number or product name exactly as printed on the pack.</p><label htmlFor="manual-query">NAFDAC number or product name</label><input id="manual-query" value={query} onChange={e=>setQuery(e.target.value)} placeholder="e.g. B4-4561 or product name" disabled={busy}/><small>Find the number beside “NAFDAC Reg. No.” on the packaging.</small><button className="primary wide" disabled={busy}>{busy?"Searching…":"Search the registry →"}</button></form>}</>}
+ {stage==="review"&&<><p className="lede">Photo reading can make mistakes. Review these details and correct anything that is wrong before searching.</p><div className="review-fields">{fields.map(([name,key])=><label key={key}><span>{name}{["product_name","nafdac_number"].includes(key)&&<i> · one required</i>}</span><input value={label?.[key]||""} onChange={e=>setLabel(old=>({...old,[key]:e.target.value}))} placeholder="Not read from photo"/></label>)}</div><div className="review-actions"><button className="ghost" onClick={()=>{setStage("upload");setError("")}}>← Retake photo</button><button className="primary" onClick={checkLabel} disabled={busy}>{busy?"Checking registry…":"Confirm & check →"}</button></div></>}
+ {stage==="result"&&<div className="complete-panel"><span className="complete-icon">✓</span><h3>Registry lookup finished</h3><p>Your result is displayed alongside the information returned by the registry.</p><button className="primary wide" onClick={reset}>Check another medicine ↗</button></div>}
+ {error&&<div className="error-panel" role="alert"><strong>We couldn’t complete that step.</strong><p>{error}</p><button onClick={()=>setError("")}>Dismiss</button></div>}
+ <p className="privacy-note">The photo is used to read visible label details. A registry match cannot confirm the contents or authenticity of a physical pack.</p></section>
+ <aside className="side-column"><section className="card side-card"><span className="section-kicker">WHAT HAPPENS NEXT</span>{[["01","Read","We identify visible text on the pack."],["02","Review","You correct anything the reader gets wrong."],["03","Compare","We search the registry using the details you confirm."]].map(([n,t,d])=><div className="side-step" key={n}><b>{n}</b><div><strong>{t}</strong><p>{d}</p></div></div>)}</section><section className="safety-note"><span>ⓘ</span><div><strong>Important to know</strong><p>A NAFDAC registry match is not proof that a physical pack is genuine. If concerned, ask a licensed pharmacist or contact NAFDAC.</p></div></section>
+ {result&&verdict&&<section className={"card result-card tone-"+verdict[1]}><span className={"verdict-pill "+verdict[1]}>{verdict[0]}</span><p>{verdict[2]}</p><div className="result-divider"/><h3>What we found</h3><ul className="reason-list">{(result.reasons||[]).map((r,i)=><li key={i}>{r}</li>)}</ul>{result.product&&<dl className="result-details">{[["Product",result.product.name],["NAFDAC number",result.product.nafdac_number],["Manufacturer",result.product.manufacturer],["Registry status",result.product.status],["Strength",result.product.strength],["Pack size",result.product.pack_size]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v||"Not listed"}</dd></div>)}</dl>}</section>}</aside></div><div className="check-bottom"><a href="/">← Back to Abeg Verify</a><span>NAFDAC Greenbook lookup · Not medical advice</span></div></main><footer className="site-footer"><Brand/><span>Clearer medicine information in Nigeria.</span><small>Confirm medicine concerns with a qualified pharmacist or NAFDAC.</small></footer></div>
+}
+export default function App(){return window.location.pathname.replace(/\/$/,"")==="/check"?<CheckPage/>:<Landing/>}
