@@ -166,7 +166,7 @@ export default function App() {
             <div className="empty">
               <h2>Verdict</h2>
               <p>
-                The check reads the label with Claude, looks up the NAFDAC
+                The check reads the label with AI vision, looks up the NAFDAC
                 Greenbook, and compares the details.
               </p>
               <ul className="legend">

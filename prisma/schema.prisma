@@ -1,0 +1,62 @@
+// Abeg Verify data model.
+// Neon Postgres. Apply with `npm run db:push` or the SQL in prisma/schema.sql.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ReportStatus {
+  DRAFT
+  SUBMITTED
+  REVIEWED
+  CLOSED
+}
+
+model Check {
+  id             String   @id @default(cuid())
+  createdAt      DateTime @default(now())
+  verdict        String // registered | not_found | suspicious
+  query          String
+  nafdacNumber   String?
+  productName    String?
+  registryId     Int?
+  candidateCount Int      @default(0)
+  reasons        Json
+  label          Json?
+  usedVision     Boolean  @default(false)
+  provider       String? // grok | claude
+  reports        Report[]
+
+  @@index([createdAt])
+  @@index([verdict])
+}
+
+model Report {
+  id              String       @id @default(cuid())
+  createdAt       DateTime     @default(now())
+  status          ReportStatus @default(DRAFT)
+  reference       String       @unique @default(cuid())
+  checkId         String?
+  check           Check?       @relation(fields: [checkId], references: [id], onDelete: SetNull)
+  nafdacNumber    String?
+  productName     String?
+  manufacturer    String?
+  lotNumber       String?
+  expiryDate      String?
+  pharmacyName    String?
+  pharmacyAddress String?
+  state           String?
+  notes           String?
+  contactEmail    String?
+  photos          Json? // storage keys, never raw photos in the database
+  submittedAt     DateTime?
+  updatedAt       DateTime     @updatedAt
+
+  @@index([status, createdAt])
+  @@index([nafdacNumber])
+}

@@ -12,7 +12,10 @@
     "dev:api": "node --watch server/dev.js",
     "dev:web": "npm --prefix client run dev",
     "build": "npm --prefix client run build",
-    "start": "node server/dev.js"
+    "start": "node server/dev.js",
+    "db:push": "npx prisma db push",
+    "db:generate": "npx prisma generate",
+    "db:studio": "npx prisma studio"
   },
   "dependencies": {
     "dotenv": "^16.4.7",

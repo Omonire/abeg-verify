@@ -3,8 +3,8 @@
 **Snap a photo of a medicine pack. Know if it is registered.**
 
 Abeg Verify is an AI-powered drug verification app for Nigeria. It reads a
-medicine label with Claude vision, checks it against NAFDAC's Greenbook
-registry, and gives a clear verdict: **Registered**, **Not found**, or
+medicine label with AI vision (Grok or Claude), checks it against NAFDAC's
+Greenbook registry, and gives a clear verdict: **Registered**, **Not found**, or
 **Suspicious** — with reasons.
 
 It never claims a drug is "fake" for certain, because counterfeiters can copy
@@ -14,8 +14,9 @@ real registration numbers. It reports what it found and lets the person decide.
 
 - **Frontend:** React + Vite (`client/`)
 - **Backend:** Express (`server/`), served as one Vercel function (`api/index.js`)
-- **AI:** Claude vision (`server/vision.js`)
+- **AI:** AI vision, Grok (xAI) or Claude (`server/vision.js`)
 - **Data:** NAFDAC Greenbook lookup (`server/registry.js`)
+- **Database (optional):** Neon Postgres with Prisma (`prisma/`)
 
 ```
 client/            React app
@@ -23,8 +24,11 @@ server/
   app.js           Express routes
   registry.js      NAFDAC Greenbook client
   verdict.js       verdict rules
-  vision.js        Claude vision label reader
+  vision.js        AI vision label reader (Grok or Claude)
   dev.js           local server
+prisma/
+  schema.prisma    data model
+  schema.sql       same schema as plain SQL
 api/index.js       Vercel function entry
 vercel.json        static build + /api rewrite
 ```
@@ -34,7 +38,7 @@ vercel.json        static build + /api rewrite
 ```bash
 npm install
 npm --prefix client install
-cp .env.example .env        # add ANTHROPIC_API_KEY
+cp .env.example .env        # add XAI_API_KEY (or ANTHROPIC_API_KEY)
 npm run dev
 ```
 
@@ -47,11 +51,27 @@ npm run dev
 
 | Name | Purpose |
 | --- | --- |
-| `ANTHROPIC_API_KEY` | Claude vision. Server only. Never in the browser. |
+| `XAI_API_KEY` | Grok vision. Server only. Never in the browser. |
+| `XAI_MODEL` | Default `grok-4.7`. |
+| `ANTHROPIC_API_KEY` | Claude vision (optional alternative). |
 | `ANTHROPIC_MODEL` | Default `claude-haiku-5-5`. |
+| `VISION_PROVIDER` | `grok` or `claude`. Empty means whichever key is set. |
 | `NAFDAC_BASE_URL` | Default `https://greenbook.nafdac.gov.ng/`. |
 | `NAFDAC_TIMEOUT` | Seconds. Default `15`. |
 | `NAFDAC_MAX_RESULTS` | Default `10`. |
+| `DATABASE_URL` | Neon Postgres link. Optional. |
+
+## Which AI provider?
+
+Set **one** key and the app uses it.
+
+- **Grok (xAI):** get a key at https://console.x.ai, set `XAI_API_KEY`. Models:
+  `grok-4.7`, `grok-4.6`, `grok-4.5`. The API accepts images in
+  `POST https://api.x.ai/v1/chat/completions`.
+- **Claude (Anthropic):** set `ANTHROPIC_API_KEY`.
+
+Both are paid, per token. A single label photo is a small request. Set
+`VISION_PROVIDER` if you keep both keys and want to choose one.
 
 ## API
 
@@ -66,9 +86,29 @@ npm run dev
 1. Import the repo in Vercel. Framework preset: **Vite**.
 2. Root directory: repo root. Build command and output directory come from
    `vercel.json`.
-3. Add `ANTHROPIC_API_KEY` (and the other values above) in **Settings →
-   Environment Variables** for Production and Preview.
+3. Add `XAI_API_KEY` (or `ANTHROPIC_API_KEY`) and the other values above in
+   **Settings → Environment Variables** for Production and Preview.
 4. Deploy. The UI and the API share one domain, so there is no CORS setup.
+
+## Database (optional)
+
+You do **not** need a database to check a medicine. The check reads the photo,
+asks the Greenbook, and answers. Nothing is saved.
+
+Add Neon when you want to keep history or take NAFDAC reports:
+
+1. Create a project at https://neon.tech and copy the pooled connection string.
+2. Set `DATABASE_URL` locally and on Vercel.
+3. Apply the schema. Either run `prisma/schema.sql` in the Neon SQL editor, or
+   run `npm run db:push`.
+
+What the schema holds:
+
+- `Check` — one row per check: verdict, reasons, label, provider.
+- `Report` — a report the user drafts for NAFDAC, with a public `reference`
+  code and a status (`DRAFT`, `SUBMITTED`, `REVIEWED`, `CLOSED`).
+
+Photos go to file storage, not the database. Keep only storage keys.
 
 ## Notes and limits
 
