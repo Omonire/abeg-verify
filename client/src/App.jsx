@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { animate } from "animejs";
 
 const PROMPT = `Read this medicine pack. Return JSON only with product_name, nafdac_number, manufacturer, strength, pack_size, expiry_date. Copy text exactly; use null when unclear. Never guess.`;
 const verdicts = {
@@ -36,6 +37,15 @@ const heroSlides = [
   {kind:"blue",tag:"REGISTRY CHECK",name:"NAFDAC number",detail:"Compare the registration",stamp:"PACK 02 / 03"},
   {kind:"amber",tag:"CLEAR RESULTS",name:"Product details",detail:"Understand what matches",stamp:"PACK 03 / 03"},
 ];
+function FloatingPack({slide}){
+  const packRef=useRef(null);
+  useEffect(()=>{
+    if(!packRef.current)return;
+    const floating=animate(packRef.current,{translateY:[0,-9,0],rotate:[-1,1,-1],duration:4800,ease:"inOutSine",loop:true});
+    return ()=>floating.cancel();
+  },[]);
+  return <div ref={packRef} className="hero-pack-box"><div className="hero-pack-stripe"/><span className="hero-pack-symbol">✳</span><strong>{slide.name}</strong><i/><i/><i/><small>ILLUSTRATIVE PACKAGING</small></div>;
+}
 function HeroSlideshow(){
   const [active,setActive]=useState(0);
   useEffect(()=>{const timer=window.setInterval(()=>setActive(v=>(v+1)%heroSlides.length),4200);return ()=>window.clearInterval(timer)},[]);
@@ -44,7 +54,7 @@ function HeroSlideshow(){
     <div className="hero-video-top"><span>ABEG VERIFY / PRODUCT CHECK</span><span><i/> LIVE PREVIEW</span></div>
     <div className="hero-video-stage"><AnimatePresence mode="wait">
       <motion.div key={slide.kind} className={"hero-pack-scene "+slide.kind} initial={{opacity:0,x:34,scale:.96,filter:"blur(8px)"}} animate={{opacity:1,x:0,scale:1,filter:"blur(0px)"}} exit={{opacity:0,x:-26,scale:.97,filter:"blur(5px)"}} transition={{duration:.65,ease:[.22,1,.36,1]}}>
-        <div className="hero-pack-box"><div className="hero-pack-stripe"/><span className="hero-pack-symbol">✳</span><strong>{slide.name}</strong><i/><i/><i/><small>ILLUSTRATIVE PACKAGING</small></div>
+        <FloatingPack slide={slide}/>
         <div className="hero-pack-copy"><span>{slide.tag}</span><strong>{slide.detail}</strong><small>{slide.stamp}</small></div>
       </motion.div>
     </AnimatePresence><div className="hero-video-orbit orbit-one"/><div className="hero-video-orbit orbit-two"/></div>
