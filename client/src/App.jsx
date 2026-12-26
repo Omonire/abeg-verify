@@ -56,7 +56,8 @@ async function shrinkImage(file) {
 export default function App() {
   const inputRef = useRef(null);
   const [mode, setMode] = useState("photo");
-  const [preview, setPreview] = useState(null);\n  const [selectedFile, setSelectedFile] = useState(null);
+  const [preview, setPreview] = useState(null);
+  const [selectedFile, setSelectedFile] = useState(null);
   const [manual, setManual] = useState("");
   const [status, setStatus] = useState("idle");
   const [result, setResult] = useState(null);
@@ -69,6 +70,7 @@ export default function App() {
     setError(null);
     setResult(null);
     setStatus("idle");
+    setSelectedFile(file);
 
     try {
       const image = await shrinkImage(file);
