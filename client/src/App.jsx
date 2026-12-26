@@ -1,5 +1,28 @@
 import { useRef, useState } from "react";
 
+const VISION_PROMPT = `You read medicine pack labels for a Nigerian drug verification app.
+Extract product_name, nafdac_number, manufacturer, strength, pack_size, and expiry_date.
+Copy text exactly. Do not guess. Use null for unclear fields.
+Return only one JSON object with those exact keys and no markdown.`;
+
+function parseVisionResponse(response) {
+  const content = response?.message?.content ?? response?.content ?? response;
+  const text = typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content.map((part) => part?.text || "").join("")
+      : "";
+  const cleaned = text.replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    if (start >= 0 && end > start) return JSON.parse(cleaned.slice(start, end + 1));
+    throw new Error("Puter could not read the medicine label. Try a clearer photo.");
+  }
+}
+
 const VERDICT = {
   registered: {
     label: "Registered",
@@ -33,7 +56,7 @@ async function shrinkImage(file) {
 export default function App() {
   const inputRef = useRef(null);
   const [mode, setMode] = useState("photo");
-  const [preview, setPreview] = useState(null);
+  const [preview, setPreview] = useState(null);\n  const [selectedFile, setSelectedFile] = useState(null);
   const [manual, setManual] = useState("");
   const [status, setStatus] = useState("idle");
   const [result, setResult] = useState(null);
