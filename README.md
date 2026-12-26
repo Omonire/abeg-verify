@@ -63,7 +63,8 @@ npm run dev
 
 ## Which AI provider?
 
-Set **one** key and the app uses it.
+Set **one** key and the app uses it. If the photo cannot be read, the user can
+switch to **Type it** and enter a NAFDAC number or product name by hand.
 
 - **Grok (xAI):** get a key at https://console.x.ai, set `XAI_API_KEY`. Models:
   `grok-4.7`, `grok-4.6`, `grok-4.5`. The API accepts images in
@@ -77,9 +78,10 @@ Both are paid, per token. A single label photo is a small request. Set
 
 - `GET /api/health` — liveness check.
 - `GET /api/registry/search?q=<name-or-number>` — raw Greenbook matches.
-- `POST /api/verify` — send `{ "image": "data:image/jpeg;base64,..." }`, or
-  `{ "nafdac_number": "B4-4561" }`, or `{ "product_name": "..." }`.
-  Returns a `registered`, `not_found` or `suspicious` verdict with reasons.
+- `POST /api/verify` — send `{ "image": "data:image/jpeg;base64,..." }` for a
+  photo, or `{ "query": "B4-4561" }` for manual entry. `nafdac_number` and
+  `product_name` also work. Returns a `registered`, `not_found` or `suspicious`
+  verdict with reasons.
 
 ## Deploy to Vercel
 

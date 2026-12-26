@@ -32,7 +32,9 @@ async function shrinkImage(file) {
 
 export default function App() {
   const inputRef = useRef(null);
+  const [mode, setMode] = useState("photo");
   const [preview, setPreview] = useState(null);
+  const [manual, setManual] = useState("");
   const [status, setStatus] = useState("idle");
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
@@ -53,9 +55,7 @@ export default function App() {
     }
   }
 
-  async function onCheck() {
-    if (!preview) return;
-
+  async function runCheck(body) {
     setStatus("loading");
     setError(null);
 
@@ -63,7 +63,7 @@ export default function App() {
       const response = await fetch("/api/verify", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ image: preview }),
+        body: JSON.stringify(body),
       });
 
       const payload = await response.json();
@@ -79,8 +79,32 @@ export default function App() {
     }
   }
 
+  function onCheckPhoto() {
+    if (!preview) return;
+    runCheck({ image: preview });
+  }
+
+  function onCheckManual(event) {
+    event.preventDefault();
+    const text = manual.trim();
+
+    if (!text) {
+      setError("Type a NAFDAC number or a product name.");
+      return;
+    }
+
+    setResult(null);
+    runCheck({ query: text });
+  }
+
+  function switchMode(next) {
+    setMode(next);
+    setError(null);
+  }
+
   function reset() {
     setPreview(null);
+    setManual("");
     setResult(null);
     setError(null);
     setStatus("idle");
@@ -106,52 +130,130 @@ export default function App() {
       <main className="layout">
         <section className="card">
           <h2>Check a medicine</h2>
-          <p className="lede">
-            Take a clear photo of the pack. Keep the product name, NAFDAC number
-            and expiry date sharp.
-          </p>
 
-          <button
-            type="button"
-            className={`dropzone ${preview ? "has-image" : ""}`}
-            onClick={() => inputRef.current?.click()}
-            disabled={busy}
-          >
-            {preview ? (
-              <img src={preview} alt="Medicine pack to check" />
-            ) : (
-              <span className="dropzone-empty">
-                <span className="camera">📷</span>
-                <strong>Tap to take or choose a photo</strong>
-                <small>JPEG or PNG · the photo stays on your device until you check</small>
-              </span>
-            )}
-          </button>
-
-          <input
-            ref={inputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            onChange={onPick}
-            hidden
-          />
-
-          <div className="actions">
+          <div className="modes" role="tablist" aria-label="How to enter the medicine">
             <button
               type="button"
-              className="primary"
-              onClick={onCheck}
-              disabled={!preview || busy}
+              role="tab"
+              aria-selected={mode === "photo"}
+              className={`mode ${mode === "photo" ? "active" : ""}`}
+              onClick={() => switchMode("photo")}
+              disabled={busy}
             >
-              {busy ? "Reading the label…" : "Check this medicine"}
+              Photo
             </button>
-            {preview && (
-              <button type="button" className="ghost" onClick={reset} disabled={busy}>
-                Clear
-              </button>
-            )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "manual"}
+              className={`mode ${mode === "manual" ? "active" : ""}`}
+              onClick={() => switchMode("manual")}
+              disabled={busy}
+            >
+              Type it
+            </button>
           </div>
+
+          {mode === "photo" ? (
+            <>
+              <p className="lede">
+                Take a clear photo of the pack. Keep the product name, NAFDAC
+                number and expiry date sharp. If the photo cannot be read, switch
+                to <strong>Type it</strong>.
+              </p>
+
+              <button
+                type="button"
+                className={`dropzone ${preview ? "has-image" : ""}`}
+                onClick={() => inputRef.current?.click()}
+                disabled={busy}
+              >
+                {preview ? (
+                  <img src={preview} alt="Medicine pack to check" />
+                ) : (
+                  <span className="dropzone-empty">
+                    <span className="camera">📷</span>
+                    <strong>Tap to take or choose a photo</strong>
+                    <small>
+                      JPEG or PNG · the photo stays on your device until you check
+                    </small>
+                  </span>
+                )}
+              </button>
+
+              <input
+                ref={inputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={onPick}
+                hidden
+              />
+
+              <div className="actions">
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={onCheckPhoto}
+                  disabled={!preview || busy}
+                >
+                  {busy ? "Reading the label…" : "Check this medicine"}
+                </button>
+                {preview && (
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={reset}
+                    disabled={busy}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="lede">
+                Type the NAFDAC number from the pack, for example{" "}
+                <strong>B4-4561</strong>. If you cannot find the number, type the
+                product name instead.
+              </p>
+
+              <form className="manual" onSubmit={onCheckManual}>
+                <label htmlFor="manual-query">NAFDAC number or product name</label>
+                <input
+                  id="manual-query"
+                  type="text"
+                  value={manual}
+                  onChange={(event) => setManual(event.target.value)}
+                  placeholder="e.g. B4-4561 or Flu-Cof Tablets"
+                  autoComplete="off"
+                  spellCheck="false"
+                  disabled={busy}
+                />
+                <div className="actions">
+                  <button type="submit" className="primary" disabled={busy}>
+                    {busy ? "Checking…" : "Check this medicine"}
+                  </button>
+                  {(manual || preview) && (
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={reset}
+                      disabled={busy}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </form>
+
+              <p className="hint">
+                A typed check cannot compare the pack details, so the verdict comes
+                from the registry record only.
+              </p>
+            </>
+          )}
 
           {error && <p className="error">{error}</p>}
 
@@ -166,8 +268,8 @@ export default function App() {
             <div className="empty">
               <h2>Verdict</h2>
               <p>
-                The check reads the label with AI vision, looks up the NAFDAC
-                Greenbook, and compares the details.
+                The check reads the label with AI vision, or uses what you type,
+                then looks up the NAFDAC Greenbook and compares the details.
               </p>
               <ul className="legend">
                 <li>
