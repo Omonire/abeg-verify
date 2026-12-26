@@ -1,87 +1,81 @@
 # Abeg Verify
 
-**Snap a photo of a medicine pack. Know if it's registered.**
+**Snap a photo of a medicine pack. Know if it is registered.**
 
 Abeg Verify is an AI-powered drug verification app for Nigeria. It reads a
-medicine label, checks it against NAFDAC's Greenbook registry, and gives a
-clear verdict: **Registered**, **Not found**, or **Suspicious** — with reasons.
+medicine label with Claude vision, checks it against NAFDAC's Greenbook
+registry, and gives a clear verdict: **Registered**, **Not found**, or
+**Suspicious** — with reasons.
+
 It never claims a drug is "fake" for certain, because counterfeiters can copy
 real registration numbers. It reports what it found and lets the person decide.
 
-## The problem
+## One repo, one deploy
 
-Fake and unregistered drugs are a real worry in Nigeria. Most people buying
-medicine have no quick way to check if it's genuine. NAFDAC has a registry
-called the Greenbook, but few people know to use it, and it means typing
-details by hand at the pharmacy counter. Checking a drug should be as easy as
-taking a photo.
+- **Frontend:** React + Vite (`client/`)
+- **Backend:** Express (`server/`), served as one Vercel function (`api/index.js`)
+- **AI:** Claude vision (`server/vision.js`)
+- **Data:** NAFDAC Greenbook lookup (`server/registry.js`)
 
-## What it does
-
-1. Reads the label — product name, NAFDAC number, manufacturer, expiry date.
-2. Checks the details against NAFDAC's Greenbook.
-3. Looks for warning signs: mismatched details, expired dates, unknown numbers.
-4. Gives a clear verdict: **Registered**, **Not found**, or **Suspicious**,
-   with reasons.
-5. Drafts a report the user can review and submit to NAFDAC.
-
-## How it's built
-
-- **Frontend:** React (Vite)
-- **Backend:** Python with Flask
-- **AI:** Claude API (vision) to read the label and flag inconsistencies
-- **Data:** NAFDAC Greenbook lookup
-
-The backend is a clean API with a registry layer, so more countries can be
-added later.
-
-## Run the backend
-
-A Flask scaffold lives in `backend/`.
-
-```bash
-cd backend
-python -m venv .venv
-.venv\Scripts\activate        # Windows
-pip install -r requirements-dev.txt
-cp .env.example .env
-python app.py                 # http://localhost:5000
+```
+client/            React app
+server/
+  app.js           Express routes
+  registry.js      NAFDAC Greenbook client
+  verdict.js       verdict rules
+  vision.js        Claude vision label reader
+  dev.js           local server
+api/index.js       Vercel function entry
+vercel.json        static build + /api rewrite
 ```
 
-Tests:
+## Run it locally
 
 ```bash
-cd backend
-pytest
+npm install
+npm --prefix client install
+cp .env.example .env        # add ANTHROPIC_API_KEY
+npm run dev
 ```
 
-Endpoints:
+`npm run dev` starts **both** servers:
 
-- `GET /health` — liveness check.
-- `GET /api/registry/search?q=<name-or-NAFDAC-no>` — raw Greenbook matches.
-- `POST /api/verify` — body `{"nafdac_number": "B4-4561", "label": {...}}` or
-  `{"product_name": "...", "label": {...}}`; returns a `registered`,
-  `not_found`, or `suspicious` verdict with reasons.
+- API on http://localhost:5000
+- UI on http://localhost:5173 (proxies `/api` to the API)
 
-The registry client is isolated in `backend/registry.py`, so other countries'
-registries can be added later.
+## Environment
 
-### Live API on Vercel
+| Name | Purpose |
+| --- | --- |
+| `ANTHROPIC_API_KEY` | Claude vision. Server only. Never in the browser. |
+| `ANTHROPIC_MODEL` | Default `claude-haiku-5-5`. |
+| `NAFDAC_BASE_URL` | Default `https://greenbook.nafdac.gov.ng/`. |
+| `NAFDAC_TIMEOUT` | Seconds. Default `15`. |
+| `NAFDAC_MAX_RESULTS` | Default `10`. |
 
-Deployed at **https://abeg-verify-backend.vercel.app**.
+## API
 
-- `api/index.py` exposes the Flask WSGI app.
-- `vercel.json` routes every request to the function.
-- The root `requirements.txt` feeds Vercel's Python builder.
+- `GET /api/health` — liveness check.
+- `GET /api/registry/search?q=<name-or-number>` — raw Greenbook matches.
+- `POST /api/verify` — send `{ "image": "data:image/jpeg;base64,..." }`, or
+  `{ "nafdac_number": "B4-4561" }`, or `{ "product_name": "..." }`.
+  Returns a `registered`, `not_found` or `suspicious` verdict with reasons.
 
-Pushing to `main` triggers a new production deployment.
+## Deploy to Vercel
 
-## What's next
+1. Import the repo in Vercel. Framework preset: **Vite**.
+2. Root directory: repo root. Build command and output directory come from
+   `vercel.json`.
+3. Add `ANTHROPIC_API_KEY` (and the other values above) in **Settings →
+   Environment Variables** for Production and Preview.
+4. Deploy. The UI and the API share one domain, so there is no CORS setup.
 
-- Support for more countries' registries
-- Dashboards for pharmacies and distributors
-- An API for health apps
+## Notes and limits
 
-## Tagline
-
-*Photo in, NAFDAC-verified verdict out — before you take it, Abeg Verify it.*
+- Vercel functions are stateless. There is no long-running server and no
+  shared in-memory cache between requests.
+- A request body is capped near 4.5 MB on Vercel. The UI shrinks photos to
+  1280 px JPEG before upload.
+- The Greenbook is a public web endpoint without an official API contract.
+  Cache snapshots, rate-limit requests, and confirm intended use with NAFDAC.
+- Not medical advice. Report, do not accuse.
