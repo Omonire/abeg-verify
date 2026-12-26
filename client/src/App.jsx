@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 const PROMPT = `Read this medicine pack. Return JSON only with product_name, nafdac_number, manufacturer, strength, pack_size, expiry_date. Copy text exactly; use null when unclear. Never guess.`;
 const verdicts = {
   registered:["We find matching registry record","ok","The details wey you enter match one NAFDAC Greenbook record. This no prove say the physical pack na original."],
-  not_found:["We no find matching record","warn","We no find matching record was returned. Check the spelling or registration number and try again."],
+  not_found:["We no find matching record","warn","We no find a matching record. Abeg, check the spelling or NAFDAC number and try again."],
   suspicious:["Some details need another look","bad","Some details wey you enter no match the registry. Abeg, ask pharmacist or contact NAFDAC."],
 };
 async function post(path, body) {
