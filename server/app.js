@@ -37,7 +37,7 @@ app.get("/", (_req, res) => {
   });
 });
 
-app.get("/health", (_req, res) => {
+app.get("/vision/provider", (_req, res) => {\n  res.json({ provider: process.env.XAI_API_KEY ? "grok" : "puter" });\n});\n\napp.get("/health", (_req, res) => {
   res.json({ ok: true, service: "abeg-verify-api" });
 });
 
@@ -67,7 +67,7 @@ app.get("/registry/search", async (req, res) => {
 app.post("/verify", async (req, res) => {
   const body = req.body || {};
   let label = body.label || null;
-  let usedVision = false;
+  let usedVision = Boolean(label);
 
   try {
     if (body.image) {
